@@ -23,7 +23,7 @@
                     <div class="mtext">
                         <div class="reply-to">{{msg.replyTo}}</div>
                         <div class="reply-quote" v-if="p.quote?.text" v-html="p.quote.text"></div>
-                        <div class="reply-text" v-else-if="p.reply.text" v-html="p.reply.text"></div>
+                        <div class="reply-text" v-else-if="replySnippetHtml" v-html="replySnippetHtml"></div>
                     </div>
                 </div>
                 <div class="quote-container" v-if="p.quote && !p.reply">
@@ -241,6 +241,16 @@ const chosenReactionKeys = computed((): Set<string> => {
 
 const commentCount = computed(() => props.interaction?.comment_count ?? 0)
 const displayViews = computed(() => props.interaction?.views ?? p.value.views)
+const replySnippetHtml = computed((): string => {
+    const raw = p.value.reply?.text ?? ''
+    if (!raw) return ''
+    return raw
+        .replace(/<br\s*\/?>/gi, ' ')
+        .replace(/<\/?(?:p|div|blockquote)[^>]*>/gi, ' ')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+})
 
 function onToggleReaction(r: MergedReaction) {
     if (r.custom_emoji_id) {
@@ -789,6 +799,7 @@ async function share()
         .thumb-wrap
             display: flex
             align-items: center
+            flex-shrink: 0
 
         .thumb
             height: 2.6em
@@ -796,16 +807,18 @@ async function share()
             object-fit: cover
 
         .mtext
-            flex-grow: 1
+            flex: 1
+            min-width: 0
             color: $color-text-light
-            display: -webkit-box
-            -webkit-box-orient: vertical
             overflow: hidden
 
         .reply-text
             white-space: nowrap
             overflow: hidden
             text-overflow: ellipsis
+
+            :deep(br)
+                display: none
 
         .reply-quote
             position: relative

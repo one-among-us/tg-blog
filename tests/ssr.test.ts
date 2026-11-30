@@ -105,18 +105,26 @@ describe('TgBlog SSR rendering (pure server environment)', () => {
     expect(staticHtml).not.toContain('quick-reaction')
     expect(staticHtml).not.toContain('comment-toggle')
 
-    // Forwarded post renders .head; empty appleEmojiBaseUrl disables Apple emoji images
+    // Forwarded post renders .head; multi-line reply collapses <br> cleanly into one line; empty appleEmojiBaseUrl disables Apple emoji images
     const forwardedNoAppleHtml = await renderToString(
       createSSRApp({
         render: () =>
           h(TgBlog, {
             postsUrl: '/api/life/exports/posts.json',
-            postsData: [{...posts[0], forwarded_from: 'Friend'}],
+            postsData: [
+              {
+                ...posts[0],
+                forwarded_from: 'Friend',
+                reply: {id: 2, text: 'First line<br><br>Second line<br>Third line'},
+              },
+            ],
             appleEmojiBaseUrl: '',
           }),
       })
     )
     expect(forwardedNoAppleHtml).toContain('class="head unselectable"')
+    expect(forwardedNoAppleHtml).toContain('First line Second line Third line')
+    expect(forwardedNoAppleHtml).not.toContain('First line<br>')
     expect(forwardedNoAppleHtml).not.toContain('emoji-datasource-apple')
     expect(forwardedNoAppleHtml).toContain('tgb-apple-emoji-fallback')
 
