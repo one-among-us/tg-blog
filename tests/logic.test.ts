@@ -2,6 +2,7 @@ import {describe, expect, test} from 'bun:test'
 import {createHash} from 'node:crypto'
 import {gzipSync} from 'node:zlib'
 import {
+  downloadMediaFile,
   isSafeMediaUrl,
   normalizeTelegramBotUsername,
   resolveApiAssetUrl,
@@ -2152,5 +2153,60 @@ describe('calculateAlbumLayout full-width bleed mode', () => {
     const filled3 = calculateAlbumLayout(portrait3, 450, 450, true)
     expect(filled3.containerStyle.width).toBe(450)
     expect(filled3.layout[1].dimensions.x + filled3.layout[1].dimensions.width).toBe(450)
+  })
+})
+
+describe('downloadMediaFile', () => {
+  test('downloads cross-origin media via fetch + blob and preserves original filename', async () => {
+    const saved: Array<{size: number; name: string}> = []
+    let opened = false
+    const ok = await downloadMediaFile(
+      'https://api.aza.moe/api/life/media/comments/tg_2_42.png',
+      'photo_document.png',
+      {
+        fetchFn: (async () =>
+          new Response(new Blob(['PNGDATA'], {type: 'image/png'}), {status: 200})) as typeof fetch,
+        downloadFn: (data, filename) => {
+          saved.push({size: (data as Blob).size, name: filename})
+        },
+        openFn: () => {
+          opened = true
+        },
+      }
+    )
+    expect(ok).toBe(true)
+    expect(opened).toBe(false)
+    expect(saved).toEqual([{size: 7, name: 'photo_document.png'}])
+  })
+
+  test('rejects unsafe schemes and falls back to _blank tab when fetch fails', async () => {
+    let openedArgs: string[] = []
+    const blocked = await downloadMediaFile('javascript:alert(1)', 'evil.png', {
+      openFn: (u, t, f) => {
+        openedArgs = [u, t, f]
+      },
+    })
+    expect(blocked).toBe(false)
+    expect(openedArgs).toEqual([])
+
+    const fallbackOk = await downloadMediaFile(
+      'https://api.aza.moe/api/life/media/comments/tg_2_43.jpg',
+      'img.jpg',
+      {
+        fetchFn: (async () => new Response('err', {status: 500})) as typeof fetch,
+        downloadFn: () => {
+          throw new Error('should not download failed response')
+        },
+        openFn: (u, t, f) => {
+          openedArgs = [u, t, f]
+        },
+      }
+    )
+    expect(fallbackOk).toBe(false)
+    expect(openedArgs).toEqual([
+      'https://api.aza.moe/api/life/media/comments/tg_2_43.jpg',
+      '_blank',
+      'noopener,noreferrer',
+    ])
   })
 })

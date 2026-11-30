@@ -2,6 +2,8 @@
  * SSR-safe URL resolution & validation helpers.
  */
 
+import fileDownload from 'js-file-download'
+
 const SSR_DUMMY_ORIGIN = 'http://tg-blog.invalid'
 const UNSAFE_SCHEME_RE = /^(?:javascript|vbscript|data):/i
 
@@ -153,4 +155,47 @@ export function normalizeTelegramBotUsername(raw?: string | null): string | null
     return null
   }
   return stripped
+}
+
+export interface DownloadMediaDeps {
+  fetchFn?: typeof fetch
+  downloadFn?: (data: Blob | string, filename: string) => void
+  openFn?: (url: string, target: string, features: string) => unknown
+}
+
+/**
+ * Download a media URL via fetch+Blob so cross-origin image/PDF URLs download instead of navigating the tab.
+ * Falls back to opening a new `_blank` tab (`noopener,noreferrer`) if CORS/network prevents fetching.
+ */
+export async function downloadMediaFile(
+  url: string,
+  fileName?: string | null,
+  deps?: DownloadMediaDeps
+): Promise<boolean> {
+  if (!isSafeMediaUrl(url)) return false
+  const trimmed = url.trim()
+  const fallbackName = trimmed.split('/').slice(-1)[0].split('?')[0].split('#')[0] || 'download'
+  const resolvedName = (fileName ?? '').trim() || fallbackName
+  const fetchFn = deps?.fetchFn ?? (typeof fetch === 'function' ? fetch : undefined)
+  const downloadFn = deps?.downloadFn ?? fileDownload
+  const openFn =
+    deps?.openFn ??
+    (typeof window !== 'undefined' && typeof window.open === 'function'
+      ? (u: string, t: string, f: string) => window.open(u, t, f)
+      : undefined)
+
+  if (fetchFn) {
+    try {
+      const resp = await fetchFn(trimmed)
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`)
+      }
+      downloadFn(await resp.blob(), resolvedName)
+      return true
+    } catch {
+      // Fall through to safe new-tab open if cross-origin CORS/fetch fails
+    }
+  }
+  openFn?.(trimmed, '_blank', 'noopener,noreferrer')
+  return false
 }

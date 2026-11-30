@@ -1,7 +1,9 @@
 <template>
     <!-- Files -->
-    <div class="file" v-if="shouldDisplayDetail">
-        <div class="thumb clickable" @click="fileThumbClick">
+    <div class="file" v-if="shouldDisplayDetail"
+         :class="{ clickable: !f.media_type }"
+         @click="onFileRowClick">
+        <div class="thumb clickable" @click.stop="fileThumbClick">
             <img :src="f.thumb ?? 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='" alt=""/>
             <div class="icon fbox-center">
                 <i-fas-download v-if="!f.media_type" />
@@ -112,18 +114,10 @@
 import {MergedPoll, TGFile, TGLocationFile, TGPollFile} from "@/logic/models";
 import {durationFmt, sizeFmt} from "@/logic/formatter";
 import {useTgbMessages} from "@/logic/messages";
+import {downloadMediaFile} from "@/logic/url";
 import {computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch} from "vue";
 
 const msg = useTgbMessages()
-
-function downloadURI(uri: string, name: string) {
-  let link = document.createElement("a");
-  link.download = name;
-  link.href = uri;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-}
 
 const Location = defineAsyncComponent(() => import("./Location.vue"))
 const Poll = defineAsyncComponent(() => import("./Poll.vue"))
@@ -201,14 +195,21 @@ const spoilerClasses = computed(() => ({media_spoiler: f.value.spoiler, clickabl
 
 function fileThumbClick()
 {
-    // Is regular file, download
+    // Regular downloadable file (including uncompressed image documents): fetch+Blob avoids cross-origin inline navigation
     if (!f.value.media_type) {
-      return downloadURI(f.value.url, f.value.url.split("/").slice(-1)[0])
-      // fileDownload downloads content directly, not URL
-      // return fileDownload(this.f.url, this.f.url.split("/").slice(-1)[0])
+      const fallbackName = f.value.url.split("/").slice(-1)[0].split("?")[0]
+      void downloadMediaFile(f.value.url, f.value.original_name ?? fallbackName)
+      return
     }
     // Is audio, emit event
     play()
+}
+
+function onFileRowClick()
+{
+    if (!f.value.media_type) {
+      fileThumbClick()
+    }
 }
 
 function play() {

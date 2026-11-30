@@ -35,9 +35,9 @@
 
 <script lang="ts" setup>
 import * as KeyCode from 'keycode-js';
-import fileDownload from "js-file-download";
 import {sizeFmt} from "@/logic/formatter";
 import {useTgbMessages} from "@/logic/messages";
+import {downloadMediaFile} from "@/logic/url";
 import {computed, onMounted, onUnmounted, ref} from "vue";
 
 const msg = useTgbMessages()
@@ -98,7 +98,7 @@ async function download() {
     const fileName = img.value.originalUrl
         ? (img.value.originalName ?? img.value.fileName ?? fallbackName)
         : (img.value.fileName ?? fallbackName)
-    fileDownload(await (await fetch(targetUrl)).blob(), fileName)
+    await downloadMediaFile(targetUrl, fileName)
 }
 
 function close() {
