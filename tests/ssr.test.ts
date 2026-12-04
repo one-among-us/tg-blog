@@ -262,6 +262,32 @@ describe('TgBlog SSR rendering (pure server environment)', () => {
           },
         ],
       },
+      {
+        id: 9667,
+        date: '2026-12-03T02:17:26Z',
+        text: '<p>Mixed one spoilered image + one unspoilered video</p>',
+        has_media_spoiler: true,
+        images: [
+          {
+            url: '../media/epochs/2/media/9667_0_display.webp',
+            thumb: '../media/epochs/2/media/9667_0_thumb.webp',
+            width: 1054,
+            height: 2048,
+            spoiler: true,
+          },
+        ],
+        files: [
+          {
+            url: '../media/epochs/2/media/60.mp4',
+            thumb: '../media/epochs/2/media/60_thumb.webp',
+            mime_type: 'video/mp4',
+            media_type: 'video_file',
+            width: 1920,
+            height: 1380,
+            duration: 60,
+          },
+        ],
+      },
     ]
 
     const html = await renderToString(
@@ -274,5 +300,7 @@ describe('TgBlog SSR rendering (pure server environment)', () => {
     expect(html).toContain('tgb-media-spoiler')
     expect(html).toContain('tgb-spoiler-dots')
     expect(html).toContain('tgb-spoiler-hidden')
+    // Exactly 3 spoilers across the 4 posts (8322 photo, 8323 video, 9667 photo — NOT 9667 unspoilered video)
+    expect(html.match(/class="tgb-media-spoiler/g)?.length).toBe(3)
   })
 })

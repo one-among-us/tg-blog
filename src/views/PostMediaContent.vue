@@ -211,11 +211,6 @@ function revealItemSpoiler(item: AlbumMediaItem) {
     const next = new Set(revealedSpoilerKeys.value)
     next.add(item.key)
     revealedSpoilerKeys.value = next
-    if (item.kind === 'image' && item.image) {
-        item.image.spoiler = false
-    } else if (item.kind === 'video' && item.file) {
-        item.file.spoiler = false
-    }
 }
 
 function clickAlbumItem(item: AlbumMediaItem, i: number) {
