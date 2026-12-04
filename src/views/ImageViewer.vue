@@ -1,7 +1,10 @@
 <template>
     <div id="ImageViewer" v-if="img">
         <div class="img-container">
-            <picture>
+            <div v-if="img.mediaType === 'video'" class="viewer-video-wrap">
+                <VideoPlayer :key="img.url" :f="viewerVideoFile" :autoplay="true" />
+            </div>
+            <picture v-else>
                 <source v-if="img.jxlUrl" :srcset="img.jxlUrl" type="image/jxl">
                 <img :src="img.url" alt="Photo" class="undraggable" :style="imgStyle">
             </picture>
@@ -35,16 +38,22 @@
 
 <script lang="ts" setup>
 import * as KeyCode from 'keycode-js';
+import {TGFile} from "@/logic/models";
 import {sizeFmt} from "@/logic/formatter";
 import {useTgbMessages} from "@/logic/messages";
 import {downloadMediaFile} from "@/logic/url";
-import {computed, onMounted, onUnmounted, ref} from "vue";
+import {computed, defineAsyncComponent, onMounted, onUnmounted, ref} from "vue";
+
+const VideoPlayer = defineAsyncComponent(() => import("./VideoPlayer.vue"));
 
 const msg = useTgbMessages()
 
 export interface ViewedImage
 {
     url: string
+    mediaType?: 'image' | 'video'
+    thumb?: string
+    mimeType?: string
     jxlUrl?: string
     text?: string
     date?: string
@@ -79,6 +88,13 @@ const img = computed(() => {
     return undefined
 })
 const isOpen = computed(() => !!img.value)
+const viewerVideoFile = computed((): TGFile => ({
+    url: img.value?.url ?? '',
+    thumb: img.value?.thumb,
+    mime_type: img.value?.mimeType || 'video/mp4',
+    media_type: 'video_file',
+    original_name: img.value?.fileName,
+}))
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value + 1 < imgs.value.length)
 const textHtml = computed(() => img.value?.text)
@@ -194,6 +210,26 @@ onUnmounted(() =>
     img
         max-width: 100%
         max-height: 100%
+
+    .viewer-video-wrap
+        display: flex
+        align-items: center
+        justify-content: center
+        max-width: min(92vw, 1100px)
+        max-height: calc(100vh - 140px)
+        z-index: 1000001
+
+        :deep(.plyr)
+            max-width: min(92vw, 1100px)
+            max-height: calc(100vh - 140px)
+            border-radius: 8px
+            overflow: hidden
+
+        :deep(video)
+            max-width: min(92vw, 1100px)
+            max-height: calc(100vh - 140px)
+            width: auto
+            height: auto
 
 .icn
     font-size: 2em

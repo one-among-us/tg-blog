@@ -23,7 +23,7 @@
                       :interaction="isInteractive ? interactionsMap[post.id] : undefined"
                       :poll-voting="isInteractive ? !!pollVotingMap[post.id] : false"
                       v-for="(post, i) in visiblePosts" :key="post.id"
-                      @play-file="a => audio = a" @click-img="ii => openImage(post, ii)"
+                      @play-file="a => audio = a" @click-media="ii => openImage(post, ii)"
                       @click-reply="clickReply"
                       @toggle-reaction="onToggleReaction"
                       @vote-poll="onVotePoll"
@@ -75,6 +75,7 @@ import {
     UpdateProfilePayload,
     UserDTO,
 } from "@/logic/models";
+import {partitionPostMedia} from "@/logic/albumMedia";
 import {LifeApiClient, LifeStreamClient} from "@/logic/api";
 import {DEFAULT_APPLE_EMOJI_BASE_URL, tgbAppleEmojiKey} from "@/logic/appleEmoji";
 import {extractCustomEmojiAssets, inferEpochEmojiBase} from "@/logic/reactions";
@@ -143,6 +144,7 @@ const posts = ref<Post[]>([])
 // Constants: imgList and postImgIndex are computed based on posts
 const imgList = ref<TrackedImage[]>([])
 const postImgIndex = ref<number[]>([])
+const postAlbumCounts = ref<number[]>([])
 
 // Bi-directional infinite scroll window over searchedPosts: [startIdx, endIdx)
 const PAGE_SIZE = 20
@@ -1052,13 +1054,14 @@ const searchedImageContext = computed((): {imgs: TrackedImage[], postImgIndexByI
     const filteredPostImgIndexById: {[postId: number]: number} = {}
     searchedPosts.value.forEach(post =>
     {
-        if (!post.images?.length) return
         const pi = postIdIndex.value[post.id]
         if (pi === undefined) return
+        const count = postAlbumCounts.value[pi] ?? 0
+        if (!count) return
         const start = postImgIndex.value[pi]
-        if (start === undefined) return
+        if (start === undefined || start === null) return
         filteredPostImgIndexById[post.id] = imgs.length
-        imgs.push(...imgList.value.slice(start, start + post.images.length))
+        imgs.push(...imgList.value.slice(start, start + count))
     })
     return {imgs, postImgIndexById: filteredPostImgIndexById}
 })
@@ -1310,22 +1313,46 @@ function replacePostUrls(list: Post[]): void
 
 function rebuildImgIndex(): void
 {
-    imgList.value = posts.value.flatMap((post, pi) => (post.images ?? []).map(img => ({
-        url: img.url,
-        jxlUrl: img.jxl_url,
-        text: post.text,
-        author: post.author ?? (typeof post.forwarded_from == 'string' ? post.forwarded_from : post.forwarded_from?.name),
-        date: post.date,
-        originalUrl: img.original_url,
-        originalSize: img.original_size,
-        originalName: img.original_name,
-        postIndex: pi
-    })))
-    postImgIndex.value = new Array(posts.value.length).fill(null)
-    imgList.value.forEach((img, i) => {
-        if (postImgIndex.value[img.postIndex] === null)
-            postImgIndex.value[img.postIndex] = i
+    const nextList: TrackedImage[] = []
+    const nextOffsets: Array<number | null> = new Array(posts.value.length).fill(null)
+    const nextCounts: number[] = new Array(posts.value.length).fill(0)
+
+    posts.value.forEach((post, pi) => {
+        const {albumItems} = partitionPostMedia(post.images, post.files)
+        nextCounts[pi] = albumItems.length
+        if (!albumItems.length) return
+        nextOffsets[pi] = nextList.length
+        for (const item of albumItems) {
+            if (item.kind === 'image' && item.image) {
+                nextList.push({
+                    url: item.image.url,
+                    mediaType: 'image',
+                    jxlUrl: item.image.jxl_url,
+                    text: post.text,
+                    date: post.date,
+                    originalUrl: item.image.original_url,
+                    originalSize: item.image.original_size,
+                    originalName: item.image.original_name,
+                    postIndex: pi,
+                })
+            } else if (item.kind === 'video' && item.file) {
+                nextList.push({
+                    url: item.file.url,
+                    mediaType: 'video',
+                    thumb: item.file.thumb,
+                    mimeType: item.file.mime_type,
+                    text: post.text,
+                    date: post.date,
+                    fileName: item.file.original_name,
+                    postIndex: pi,
+                })
+            }
+        }
     })
+
+    imgList.value = nextList
+    postImgIndex.value = nextOffsets as number[]
+    postAlbumCounts.value = nextCounts
 }
 
 function rebuildPosts(): void

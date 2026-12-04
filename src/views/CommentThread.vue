@@ -129,7 +129,7 @@
                             <div v-if="hasCommentMedia(item.comment)"
                                  class="comment-media"
                                  :class="{
-                                     'comment-media-photo': getCommentMedia(item.comment).images.length > 0,
+                                     'comment-media-photo': hasCommentAlbumOrPhoto(item.comment),
                                      'comment-media-sticker': getCommentMedia(item.comment).stickerSolo,
                                      'has-caption': commentHasBody(item.comment),
                                  }">
@@ -143,7 +143,7 @@
                                     :scale="1"
                                     :bleed="false"
                                     :compact="true"
-                                    @click-img="idx => openCommentPhoto(item.comment, idx)"
+                                    @click-media="idx => openCommentPhoto(item.comment, idx)"
                                     @play-file="onPlayCommentFile"
                                 />
                                 <span v-if="shouldShowMediaPill(item.comment)"
@@ -590,6 +590,7 @@ import {
     saveOwnCommentId,
     upsertCommentInList,
 } from '@/logic/state'
+import {partitionPostMedia} from '@/logic/albumMedia'
 import {useTgbInteractive} from '@/logic/interactive'
 import {useTgbMessages} from '@/logic/messages'
 import {normalizeAnonDisplayName, pickAnonIdentity} from '@/logic/anonAvatar'
@@ -967,15 +968,35 @@ function replyThumbBadge(media: CommentMediaDTO): string {
     return commentMediaThumbBadge(media)
 }
 
+function hasCommentAlbumOrPhoto(c: CommentDTO): boolean {
+    const nm = getCommentMedia(c)
+    return partitionPostMedia(nm.images, nm.files).albumItems.length > 0
+}
+
 function openCommentPhoto(c: CommentDTO, idx = 0) {
     const nm = getCommentMedia(c)
-    if (!nm.images.length) return
-    const items: ViewedImage[] = nm.images.map(img => ({
-        url: img.url,
-        text: c.body_html || c.body_text || undefined,
-        date: formatFullDate(c.created_at),
-        fileName: img.original_name ?? undefined,
-    }))
+    const {albumItems} = partitionPostMedia(nm.images, nm.files)
+    if (!albumItems.length) return
+    const items: ViewedImage[] = albumItems.map(item => {
+        if (item.kind === 'video' && item.file) {
+            return {
+                url: item.file.url,
+                mediaType: 'video',
+                thumb: item.file.thumb,
+                mimeType: item.file.mime_type,
+                text: c.body_html || c.body_text || undefined,
+                date: formatFullDate(c.created_at),
+                fileName: item.file.original_name ?? undefined,
+            }
+        }
+        return {
+            url: item.image!.url,
+            mediaType: 'image',
+            text: c.body_html || c.body_text || undefined,
+            date: formatFullDate(c.created_at),
+            fileName: item.image!.original_name ?? undefined,
+        }
+    })
     if (ctx?.openMediaViewer) {
         ctx.openMediaViewer(items, idx)
     } else {
@@ -1052,7 +1073,7 @@ function applyDelete(commentId: number) {
     comments.value = applyCommentDeleteInList(comments.value, commentId)
 }
 
-const BUBBLE_TRIGGER_IGNORE_SELECTOR = 'a, button, input, textarea, select, audio, .media_spoiler, .spoiler, .plyr, #Location, blockquote[expandable], blockquote.expandable, #Poll, .dice, .file .thumb, .comment-media video, .comment-reaction-btn, .inline-reply-quote, pre, code'
+const BUBBLE_TRIGGER_IGNORE_SELECTOR = 'a, button, input, textarea, select, audio, .tgb-media-spoiler, .media_spoiler, .spoiler, .plyr, #Location, blockquote[expandable], blockquote.expandable, #Poll, .dice, .file .thumb, .comment-media video, .comment-reaction-btn, .inline-reply-quote, pre, code'
 
 function shouldIgnoreBubbleReactionTrigger(target: EventTarget | null): boolean {
     if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {

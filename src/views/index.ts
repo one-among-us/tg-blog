@@ -17,6 +17,8 @@ import SymbolMenu from "./SymbolMenu.vue"
 import AttachmentModal from "./AttachmentModal.vue"
 import StickerMedia from "./StickerMedia.vue"
 import ModerationModal from "./ModerationModal.vue"
+import MediaSpoiler from "./MediaSpoiler.vue"
+import PostMediaContent from "./PostMediaContent.vue"
 
 export {
   TgBlog,
@@ -37,6 +39,8 @@ export {
   AttachmentModal,
   StickerMedia,
   ModerationModal,
+  MediaSpoiler,
+  PostMediaContent,
 }
 
 export type { ViewedImage, TrackedImage } from "./ImageViewer.vue"

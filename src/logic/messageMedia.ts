@@ -33,6 +33,9 @@ function toCommentImage(item: CommentMediaDTO, transformUrl?: MediaUrlTransforme
     spoiler: !!item.spoiler,
     size: item.size ?? undefined,
     original_name: item.file_name ?? undefined,
+    tg_msg_id: typeof (item as {tg_msg_id?: unknown}).tg_msg_id === 'number'
+      ? ((item as {tg_msg_id?: number}).tg_msg_id)
+      : undefined,
   }
 }
 
@@ -158,6 +161,9 @@ function toCommentFile(item: CommentMediaDTO, transformUrl?: MediaUrlTransformer
     performer: item.performer ?? undefined,
     original_name: item.file_name ?? undefined,
     spoiler: !!item.spoiler,
+    tg_msg_id: typeof (item as {tg_msg_id?: unknown}).tg_msg_id === 'number'
+      ? ((item as {tg_msg_id?: number}).tg_msg_id)
+      : undefined,
   }
 }
 

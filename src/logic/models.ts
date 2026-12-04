@@ -13,6 +13,7 @@ export interface _Media {
   spoiler?: boolean
   size?: number // Bytes
   thumb?: string
+  tg_msg_id?: number
 }
 
 export interface Image extends Dimension, _Media {

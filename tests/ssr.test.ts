@@ -205,4 +205,74 @@ describe('TgBlog SSR rendering (pure server environment)', () => {
     )
     expect(typeof closedWidgetsHtml).toBe('string')
   })
+
+  test('renders mixed photo+video albums and Web A media spoilers safely during SSR', async () => {
+    const mixedAndSpoilerPosts: Post[] = [
+      {
+        id: 9539,
+        date: '2026-11-01T05:50:24Z',
+        text: '<p>Video + Photo album</p>',
+        images: [
+          {
+            url: '../media/epochs/1/media/9540.jpg',
+            thumb: '../media/epochs/1/media/9540_thumb.webp',
+            width: 2136,
+            height: 1602,
+          },
+        ],
+        files: [
+          {
+            url: '../media/epochs/1/media/9539.mp4',
+            thumb: '../media/epochs/1/media/9539.mp4_thumb.webp',
+            mime_type: 'video/mp4',
+            media_type: 'video_file',
+            width: 1080,
+            height: 1920,
+            duration: 129.125,
+          },
+        ],
+      },
+      {
+        id: 8322,
+        date: '2026-10-01T05:50:24Z',
+        text: '<p>Spoiler photo</p>',
+        images: [
+          {
+            url: '../media/epochs/1/media/8322.jpg',
+            thumb: '../media/epochs/1/media/8322_thumb.webp',
+            width: 1280,
+            height: 960,
+            spoiler: true,
+          },
+        ],
+      },
+      {
+        id: 8323,
+        date: '2026-10-02T05:50:24Z',
+        text: '<p>Spoiler standalone video</p>',
+        files: [
+          {
+            url: '../media/epochs/1/media/8323.mp4',
+            thumb: '../media/epochs/1/media/8323_thumb.webp',
+            mime_type: 'video/mp4',
+            media_type: 'video_file',
+            width: 1280,
+            height: 720,
+            spoiler: true,
+          },
+        ],
+      },
+    ]
+
+    const html = await renderToString(
+      createSSRApp({
+        render: () => h(TgBlog, {postsUrl: '/api/life/exports/posts.json', postsData: mixedAndSpoilerPosts}),
+      })
+    )
+    expect(html).toContain('tgb-album-video')
+    expect(html).toContain('2:09')
+    expect(html).toContain('tgb-media-spoiler')
+    expect(html).toContain('tgb-spoiler-dots')
+    expect(html).toContain('tgb-spoiler-hidden')
+  })
 })

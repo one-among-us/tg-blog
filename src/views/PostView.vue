@@ -42,12 +42,14 @@
                     :images="p.images"
                     :files="regularFiles"
                     :has-head="!!(p.reply || p.quote || p.forwarded_from || (p.show_caption_above_media && (text || webPageFiles.length)))"
+                    :post-spoiler="!!p.has_media_spoiler"
                     :interactive="interactive"
                     :poll-state="interaction?.poll ?? null"
                     :poll-voting="pollVoting"
                     :scale="sizeScale"
                     :bleed="true"
                     @click-img="i => emit('click-img', i)"
+                    @click-media="i => emit('click-media', i)"
                     @play-file="onPlayFile"
                     @vote-poll="onVotePoll"
                 />
@@ -183,6 +185,7 @@ const webPageFiles = computed(() => (p.value.files ?? []).filter(f => f.media_ty
 const emit = defineEmits<{
     (e: "click-reply", id: number): void
     (e: "click-img", index: number): void
+    (e: "click-media", index: number): void
     (e: "play-file", file: TGFile): void
     (e: "toggle-reaction", postId: number, payload: ReactionTogglePayload): void
     (e: "vote-poll", postId: number, pollId: string, optionIndices: number[]): void
@@ -273,7 +276,7 @@ function onVotePoll(pollId: string, optionIndices: number[]) {
 }
 
 const INTERACTIVE_TRIGGER_SELECTOR =
-    'a, button, input, textarea, select, audio, summary, .media_spoiler, .spoiler, .plyr, #Location, blockquote[expandable], blockquote.expandable, .reaction-btn, #Poll, pre, .code-copy-btn, .reply, .share, .comment-toggle, .dice, .file .thumb'
+    'a, button, input, textarea, select, audio, summary, .tgb-media-spoiler, .media_spoiler, .spoiler, .plyr, #Location, blockquote[expandable], blockquote.expandable, .reaction-btn, #Poll, pre, .code-copy-btn, .reply, .share, .comment-toggle, .dice, .file .thumb'
 
 function shouldIgnoreReactionTrigger(target: EventTarget | null): boolean {
     if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
@@ -977,10 +980,6 @@ async function share()
 <style lang="sass">
 @use "sass:color"
 @use "css/colors" as *
-
-.media_spoiler
-    // Hide content with blur
-    filter: blur(18px)
 
 .post
     a

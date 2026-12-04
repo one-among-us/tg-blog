@@ -12,6 +12,7 @@ import {
 } from '../src/logic/url'
 import {solveAltchaChallenge} from '../src/logic/altcha'
 import {calculateAlbumLayout} from '../src/logic/webz/calculateAlbumLayout'
+import {extractMediaTgMsgId, formatVideoDuration, partitionPostMedia} from '../src/logic/albumMedia'
 import {
   applyCommentDeleteInList,
   applyOptimisticCommentReactionToggle,
@@ -2208,5 +2209,56 @@ describe('downloadMediaFile', () => {
       '_blank',
       'noopener,noreferrer',
     ])
+  })
+})
+
+describe('albumMedia — mixed photo + video grouping and ordering', () => {
+  test('extractMediaTgMsgId parses tg_msg_id and numeric stems while ignoring upgraded display hashes', () => {
+    expect(extractMediaTgMsgId({tg_msg_id: 9540, url: '/api/life/media/9539_0_abcd_display.webp'})).toBe(9540)
+    expect(extractMediaTgMsgId({url: '/api/life/media/epochs/1/media/9539.mp4'})).toBe(9539)
+    expect(extractMediaTgMsgId({url: '/api/life/media/9539_0_abcd_display.webp', thumb: '/api/life/media/9540_thumb.webp'})).toBe(9540)
+    expect(extractMediaTgMsgId({url: '/api/life/media/9539_0_abcd_display.webp'})).toBeNull()
+  })
+
+  test('partitionPostMedia keeps lone video standalone and groups mixed photo+video side by side in TG order', () => {
+    const loneVid = partitionPostMedia([], [
+      {url: '/9539.mp4', mime_type: 'video/mp4', media_type: 'video_file', width: 1080, height: 1920},
+    ])
+    expect(loneVid.albumItems).toHaveLength(0)
+    expect(loneVid.remainingFiles).toHaveLength(1)
+
+    // Real-world case (#9539): portrait video 9539.mp4 posted before landscape photo 9540.jpg
+    const mixed = partitionPostMedia(
+      [{url: '/api/life/media/epochs/1/media/9540.jpg', width: 2136, height: 1602}],
+      [
+        {url: '/api/life/media/epochs/1/media/9539.mp4', mime_type: 'video/mp4', media_type: 'video_file', width: 1080, height: 1920, duration: 129.125},
+        {url: 'https://example.com', mime_type: '', media_type: 'web_page'},
+      ],
+    )
+    expect(mixed.albumItems.map(it => it.kind)).toEqual(['video', 'image'])
+    expect(mixed.remainingFiles.map(f => f.media_type)).toEqual(['web_page'])
+
+    const layout = calculateAlbumLayout(mixed.albumItems, 450, 450, true)
+    expect(layout.layout).toHaveLength(2)
+    // Placed side-by-side on the same row
+    expect(layout.layout[0].dimensions.y).toBe(0)
+    expect(layout.layout[1].dimensions.y).toBe(0)
+    expect(layout.layout[1].dimensions.x).toBeGreaterThan(layout.layout[0].dimensions.x)
+    expect(layout.layout[1].dimensions.x + layout.layout[1].dimensions.width).toBe(450)
+
+    // Multiple videos with no photos also group into an album
+    const twoVids = partitionPostMedia([], [
+      {url: '/2429.mp4', mime_type: 'video/mp4', media_type: 'video_file', width: 1280, height: 720},
+      {url: '/2430.mp4', mime_type: 'video/mp4', media_type: 'video_file', width: 1280, height: 720},
+    ])
+    expect(twoVids.albumItems).toHaveLength(2)
+    expect(twoVids.remainingFiles).toHaveLength(0)
+  })
+
+  test('formatVideoDuration formats mm:ss and hh:mm:ss cleanly', () => {
+    expect(formatVideoDuration(5)).toBe('0:05')
+    expect(formatVideoDuration(129.125)).toBe('2:09')
+    expect(formatVideoDuration(3665)).toBe('1:01:05')
+    expect(formatVideoDuration(undefined)).toBe('')
   })
 })

@@ -33,19 +33,37 @@
 
     <!-- Videos -->
     <div class="video no-head" v-if="f.media_type === 'video_file'" :class="{'has-head': hasHead}">
-        <div @click="f.spoiler = false" :class="{clickable: f.spoiler}">
-            <VideoPlayer v-if="isMounted" :f="f" :class="spoilerClasses"/>
+        <div class="tgb-video-spoiler-box">
+            <div :class="{'tgb-spoiler-hidden': isMediaSpoilerActive}">
+                <VideoPlayer v-if="isMounted" :f="f"/>
+            </div>
+            <MediaSpoiler v-if="mediaHadSpoiler"
+                          :visible="isMediaSpoilerActive"
+                          :thumb-src="f.thumb"
+                          :width="f.width"
+                          :height="f.height"
+                          @reveal="onRevealMediaSpoiler" />
         </div>
     </div>
 
     <!-- GIFs -->
     <div class="video no-head" v-if="f.media_type === 'animation'" :class="{'has-head': hasHead}">
-        <img v-if="f.mime_type === 'image/gif' || f.url?.toLowerCase().split('?')[0].split('#')[0].endsWith('.gif')"
-             :src="f.url" alt="GIF" loading="lazy" :class="spoilerClasses" @click="f.spoiler = false" />
-        <video v-else :src="f.url" preload="metadata" muted loop playsinline disablepictureinpicture ref="gif"
-               :class="spoilerClasses" @click="f.spoiler = false; gif.play()">
-            <img v-if="f.thumb" :src="f.thumb" alt="">
-        </video>
+        <div class="tgb-video-spoiler-box">
+            <img v-if="isGifImage"
+                 :src="f.url" alt="GIF" loading="lazy"
+                 :class="{'tgb-spoiler-hidden': isMediaSpoilerActive}" />
+            <video v-else :src="f.url" :poster="f.thumb || undefined" preload="metadata" muted loop playsinline disablepictureinpicture ref="gif"
+                   :class="{'tgb-spoiler-hidden': isMediaSpoilerActive}"
+                   @click="gif?.play()">
+                <img v-if="f.thumb" :src="f.thumb" alt="">
+            </video>
+            <MediaSpoiler v-if="mediaHadSpoiler"
+                          :visible="isMediaSpoilerActive"
+                          :thumb-src="f.thumb || (isGifImage ? f.url : undefined)"
+                          :width="f.width"
+                          :height="f.height"
+                          @reveal="onRevealMediaSpoiler" />
+        </div>
     </div>
 
     <!-- Poll -->
@@ -122,6 +140,7 @@ const msg = useTgbMessages()
 const Location = defineAsyncComponent(() => import("./Location.vue"))
 const Poll = defineAsyncComponent(() => import("./Poll.vue"))
 const VideoPlayer = defineAsyncComponent(() => import("./VideoPlayer.vue"))
+import MediaSpoiler from "@/views/MediaSpoiler.vue"
 import StickerMedia from "@/views/StickerMedia.vue"
 
 const props = defineProps<{
@@ -191,7 +210,29 @@ onUnmounted(() => {
 
 const pollFile = computed(() => f.value as unknown as TGPollFile)
 const locationFile = computed(() => f.value as unknown as TGLocationFile)
-const spoilerClasses = computed(() => ({media_spoiler: f.value.spoiler, clickable: f.value.spoiler}))
+const isGifImage = computed(() =>
+    f.value.mime_type === 'image/gif' || Boolean(f.value.url?.toLowerCase().split('?')[0].split('#')[0].endsWith('.gif'))
+)
+const spoilerRevealed = ref(false)
+const spoilerInitiallyPresent = ref(Boolean(props.f.spoiler))
+
+watch(() => props.f.url, () => {
+    spoilerRevealed.value = false
+    spoilerInitiallyPresent.value = Boolean(props.f.spoiler)
+})
+watch(() => props.f.spoiler, (val) => {
+    if (val) spoilerInitiallyPresent.value = true
+})
+
+const mediaHadSpoiler = computed(() => Boolean(f.value.spoiler) || spoilerInitiallyPresent.value)
+const isMediaSpoilerActive = computed(() => Boolean(f.value.spoiler) && !spoilerRevealed.value)
+
+function onRevealMediaSpoiler() {
+    spoilerRevealed.value = true
+    if (f.value.media_type === 'animation' && gif.value) {
+        void gif.value.play().catch(() => {})
+    }
+}
 
 function fileThumbClick()
 {
@@ -348,7 +389,7 @@ const isLargeWebPage = computed((): boolean => {
 
     // For spoilers
     overflow-y: hidden
-    background: gray
+    background: #000
 
     video
         max-height: 500px
@@ -356,6 +397,17 @@ const isLargeWebPage = computed((): boolean => {
 
     .plyr:fullscreen video
         max-height: unset
+
+.tgb-video-spoiler-box
+    position: relative
+    width: 100%
+
+    img, video
+        display: block
+        width: 100%
+
+.tgb-spoiler-hidden
+    visibility: hidden
 
 .no-head.has-head,
 .video.has-head

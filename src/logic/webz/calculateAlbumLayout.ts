@@ -1,6 +1,6 @@
 // Modified from:  https://github.com/Ajaxy/telegram-tt/blob/master/src/components/middle/message/helpers/calculateAlbumLayout.ts
 
-import {Dimension, Image} from "@/logic";
+import {Dimension} from "@/logic";
 
 export const REM = typeof document !== 'undefined' && typeof getComputedStyle !== 'undefined'
   ? parseInt(getComputedStyle(document.documentElement).fontSize, 10) || 16
@@ -80,7 +80,7 @@ function calculateContainerSize(layout: IMediaLayout[]) {
 }
 
 export function calculateAlbumLayout(
-  album: Image[],
+  album: Dimension[],
   maxWidth: number,
   maxHeight: number,
   fillWidth = false,
