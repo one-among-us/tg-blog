@@ -1,0 +1,1 @@
+import{t as e}from"./moment-Cp2kIUXW.js";function t(t){return e.utc(e.duration(t,`seconds`).asMilliseconds()).format(`mm:ss`)}function n(e){for(let t of[`B`,`KiB`,`MiB`,`GiB`,`TiB`,`PiB`]){if(Math.abs(e)<1024)return`${e.toFixed(1)} ${t}`;e/=1024}return`> 1024 PiB`}export{n,t};
