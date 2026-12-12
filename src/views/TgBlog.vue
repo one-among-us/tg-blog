@@ -90,6 +90,7 @@ import {
 } from "@/logic/state";
 import {CommentStreamListener, TgBlogInteractiveContext, tgbInteractiveKey} from "@/logic/interactive";
 import {resolveApiAssetUrl, resolvePostsUrl, resolveRelativeUrl} from "@/logic/url";
+import {searchPosts} from "@/logic/search";
 import PostView from "@/views/PostView.vue";
 import {initSpoilers} from '@/logic/spoilers';
 import ImageViewer, {TrackedImage, ViewedImage} from "@/views/ImageViewer.vue";
@@ -974,49 +975,7 @@ function audioNext(off: number)
     audio.value = audios.value.at(audios.value.indexOf(audio.value) + off)
 }
 
-const searchedPosts = computed((): Post[] =>
-{
-    let q = search.value.toLowerCase()
-    if (!q) return posts.value
-    let res = posts.value
-
-    function take(len: number): string
-    {
-        let tk: string
-        [tk, q] = q.split(" ", 2)
-        return tk.substring(len)
-    }
-
-    // Take all specific queries
-    while (q)
-    {
-        if (q.startsWith("id:"))
-        {
-            let id = take(3)
-            res = res.filter(p => p.id + "" == id)
-            continue
-        }
-
-        if (q.startsWith("author:"))
-        {
-            let author = take(7)
-            res = res.filter(p => p.author?.toLowerCase().startsWith(author))
-            continue
-        }
-
-        if (q.startsWith("date:"))
-        {
-            let date = take(5)
-            res = res.filter(p => p.date.includes(date))
-            continue
-        }
-
-        break
-    }
-
-    if (!q) return res
-    return res.filter(p => p.text && p.text.toLowerCase().includes(q))
-})
+const searchedPosts = computed((): Post[] => searchPosts(posts.value, search.value))
 
 // Clamp render window whenever searchedPosts length changes
 watch(() => searchedPosts.value.length, (len) =>

@@ -74,6 +74,7 @@ import {
   snapshotEditorHtml,
 } from '../src/logic/editorHistory'
 import {initSpoilers} from '../src/logic/spoilers'
+import {searchPosts} from '../src/logic/search'
 import type {CommentDTO, CommentMediaDTO, MergedPoll, MergedReaction, Post} from '../src/logic/models'
 import moment from 'moment'
 
@@ -2260,5 +2261,78 @@ describe('albumMedia — mixed photo + video grouping and ordering', () => {
     expect(formatVideoDuration(129.125)).toBe('2:09')
     expect(formatVideoDuration(3665)).toBe('1:01:05')
     expect(formatVideoDuration(undefined)).toBe('')
+  })
+})
+
+describe('search.ts — id/author/date filters and text search', () => {
+  const mkPost = (id: number, date: string, text: string, author?: string): Post =>
+    ({id, date, text, author})
+
+  const posts: Post[] = [
+    mkPost(9563, '2026-11-07 21:45', '时代变了', 'Aza'),
+    mkPost(9565, '2026-11-07 22:06', '好好笑 发现连上网之后', 'Aza'),
+    mkPost(9541, '2026-11-01 05:50', 'Older post about 2026 plans', 'Guest'),
+    mkPost(12, '2021-09-02 13:21', 'HyDEV 开发组可以恢复啦', 'Aza'),
+  ]
+
+  const ids = (query: string): number[] => searchPosts(posts, query).map(p => p.id)
+
+  test('date: filters on the displayed calendar day, including the time as one value', () => {
+    expect(ids('date:2026-11-07')).toEqual([9563, 9565])
+    // The previously broken case: the space split turned "21:45" into a text filter
+    expect(ids('date:2026-11-07 21:45')).toEqual([9563])
+    expect(ids('date:2026-11-07 21')).toEqual([9563])
+    expect(ids('date:2026-11-07T22:06')).toEqual([9565])
+    // Unpadded day and month-only prefixes
+    expect(ids('date:2026-11-7')).toEqual([9563, 9565])
+    expect(ids('date:2026-11')).toEqual([9563, 9565, 9541])
+    expect(ids('date:2026')).toEqual([9563, 9565, 9541])
+    expect(ids('date:11-07')).toEqual([9563, 9565])
+    expect(ids('date:2026-11-07 ')).toEqual([9563, 9565])
+    expect(ids('DATE:2026-11-07')).toEqual([9563, 9565])
+  })
+
+  test('date: does not match the wrong day when the archive uses a different date format', () => {
+    const formatted: Post[] = [mkPost(1, '2026/11/07', 'slash'), mkPost(2, '2026.11.07', 'dot')]
+    expect(searchPosts(formatted, 'date:2026-11-07').map(p => p.id)).toEqual([1, 2])
+    expect(searchPosts(formatted, 'date:2026-11-07 21:45').map(p => p.id)).toEqual([])
+  })
+
+  test('bare dates from the query front still search dates; year-only stays a text search', () => {
+    expect(ids('2026-11-07')).toEqual([9563, 9565])
+    expect(ids('2026-11-07 21:45')).toEqual([9563])
+    expect(ids('2026-11-08')).toEqual([])
+    // "2026" alone is text (matches the post body), not a date filter for the whole year
+    expect(ids('2026')).toEqual([9541])
+  })
+
+  test('date filters combine with text and with each other', () => {
+    expect(ids('date:2026-11-07 时代')).toEqual([9563])
+    expect(ids('date:2026-11-07 好好笑')).toEqual([9565])
+    // Undashed comparisons must not match unrelated text
+    expect(ids('date:2026-11-07 HyDEV')).toEqual([])
+    // Multiple date filters intersect
+    expect(ids('date:2026-11 date:2026-11-01')).toEqual([9541])
+  })
+
+  test('id: and author: keep working in front position with the new parser', () => {
+    expect(ids('id:9563')).toEqual([9563])
+    expect(ids('id:9563 date:2026-11-07')).toEqual([9563])
+    expect(ids('author:aza')).toEqual([9563, 9565, 12])
+    expect(ids('author:aza date:2026-11-07')).toEqual([9563, 9565])
+    expect(ids('author:nobody')).toEqual([])
+  })
+
+  test('unparseable date values keep the historical literal substring match', () => {
+    expect(ids('date:11-07')).toEqual([9563, 9565])
+    expect(ids('date:sep')).toEqual([])
+  })
+
+  test('text search is case-insensitive and ignores missing text', () => {
+    expect(ids('HyDEV')).toEqual([12])
+    expect(ids('hyde v')).toEqual([])
+    expect(searchPosts([mkPost(7, '2026-12-01 01:00', '')], 'anything')).toEqual([])
+    expect(searchPosts(posts, '')).toEqual(posts)
+    expect(searchPosts(posts, '  ')).toEqual(posts)
   })
 })
