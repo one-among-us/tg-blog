@@ -206,7 +206,7 @@
                             </svg>
                         </div>
 
-                        <!-- Desktop hover quick actions beside the bubble (react removed: desktop uses right-click, mobile uses long-press) -->
+                        <!-- Desktop hover quick actions beside the bubble (react removed: desktop uses right-click, touch uses press-and-hold) -->
                         <div class="bubble-actions" @dblclick.stop>
                             <button v-if="canCompose" type="button" class="bubble-act-btn reply-btn"
                                     :title="msg.reply" :aria-label="msg.reply"
@@ -1075,8 +1075,12 @@ function applyDelete(commentId: number) {
 
 const BUBBLE_TRIGGER_IGNORE_SELECTOR = 'a, button, input, textarea, select, audio, .tgb-media-spoiler, .media_spoiler, .spoiler, .plyr, #Location, blockquote[expandable], blockquote.expandable, #Poll, .dice, .file .thumb, .comment-media video, .comment-reaction-btn, .inline-reply-quote, pre, code'
 
+function hasActiveSelection(): boolean {
+    return typeof window !== 'undefined' && !!window.getSelection()?.toString().trim()
+}
+
 function shouldIgnoreBubbleReactionTrigger(target: EventTarget | null): boolean {
-    if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+    if (hasActiveSelection()) {
         return true
     }
     if (target instanceof Element && target.closest(BUBBLE_TRIGGER_IGNORE_SELECTOR)) {
@@ -1114,12 +1118,16 @@ interface BubbleSwipeState {
 const swipeState = ref<BubbleSwipeState | null>(null)
 
 let bubbleLongPressTimer: ReturnType<typeof setTimeout> | null = null
+let bubbleLongPressReady = false
 let bubbleGhostClickTimer: ReturnType<typeof setTimeout> | null = null
 let bubbleSuppressGhostClick = false
 let bubblePressStart = {x: 0, y: 0}
 let activeTouchCleanup: (() => void) | null = null
 
+const TOUCH_LONG_PRESS_MS = 420
+
 function cancelBubbleLongPress() {
+    bubbleLongPressReady = false
     if (bubbleLongPressTimer) {
         clearTimeout(bubbleLongPressTimer)
         bubbleLongPressTimer = null
@@ -1180,14 +1188,13 @@ function onBubblePointerDown(comment: CommentDTO, e: PointerEvent) {
     bubblePressStart = {x: e.clientX, y: e.clientY}
 
     if (!shouldIgnoreBubbleReactionTrigger(e.target)) {
+        // Only arm the press here: opening a full-viewport backdrop while the finger is still
+        // down aborts the browser's own long-press (the iOS loupe/selection/edit menu), which
+        // made comment text impossible to select. onBubblePointerUp opens on lift instead.
         bubbleLongPressTimer = setTimeout(() => {
             bubbleLongPressTimer = null
-            if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return
-            armBubbleGhostClickGuard(800)
-            swipeState.value = null
-            cleanupTouchListeners()
-            openCommentReactionSelectorAt(comment, bubblePressStart.x, bubblePressStart.y)
-        }, 420)
+            bubbleLongPressReady = true
+        }, TOUCH_LONG_PRESS_MS)
     }
 
     if (canCompose.value && typeof window !== 'undefined') {
@@ -1232,8 +1239,15 @@ function onBubblePointerDown(comment: CommentDTO, e: PointerEvent) {
         const onWindowEnd = (ev: PointerEvent) => {
             const cur = swipeState.value
             if (cur && ev.pointerId !== cur.pointerId) return
+            const openPicker = bubbleLongPressReady && ev.type === 'pointerup' && !hasActiveSelection()
             cancelBubbleLongPress()
             cleanupTouchListeners()
+            if (openPicker) {
+                armBubbleGhostClickGuard(800)
+                swipeState.value = null
+                openCommentReactionSelectorAt(comment, bubblePressStart.x, bubblePressStart.y)
+                return
+            }
             if (
                 ev.type === 'pointerup'
                 && cur
@@ -1264,8 +1278,13 @@ function onBubblePointerDown(comment: CommentDTO, e: PointerEvent) {
         }
         const onEndNoSwipe = (ev: PointerEvent) => {
             if (ev.pointerId !== e.pointerId) return
+            const openPicker = bubbleLongPressReady && ev.type === 'pointerup' && !hasActiveSelection()
             cancelBubbleLongPress()
             cleanupTouchListeners()
+            if (openPicker) {
+                armBubbleGhostClickGuard(800)
+                openCommentReactionSelectorAt(comment, bubblePressStart.x, bubblePressStart.y)
+            }
         }
         window.addEventListener('pointermove', onMoveNoSwipe, {passive: true})
         window.addEventListener('pointerup', onEndNoSwipe)

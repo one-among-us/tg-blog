@@ -9,7 +9,7 @@
                  @contextmenu="onCardContextMenu"
                  @pointerdown="onCardPointerDown"
                  @pointermove="onCardPointerMove"
-                 @pointerup="cancelLongPress"
+                 @pointerup="onCardPointerUp"
                  @pointercancel="cancelLongPress">
                 <div class="head unselectable" v-if="p.forwarded_from">
                     <div class="forward">
@@ -278,8 +278,12 @@ function onVotePoll(pollId: string, optionIndices: number[]) {
 const INTERACTIVE_TRIGGER_SELECTOR =
     'a, button, input, textarea, select, audio, summary, .tgb-media-spoiler, .media_spoiler, .spoiler, .plyr, #Location, blockquote[expandable], blockquote.expandable, .reaction-btn, #Poll, pre, .code-copy-btn, .reply, .share, .comment-toggle, .dice, .file .thumb'
 
+function hasActiveSelection(): boolean {
+    return typeof window !== 'undefined' && !!window.getSelection()?.toString().trim()
+}
+
 function shouldIgnoreReactionTrigger(target: EventTarget | null): boolean {
-    if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+    if (hasActiveSelection()) {
         return true
     }
     if (target instanceof Element && target.closest(INTERACTIVE_TRIGGER_SELECTOR)) {
@@ -304,11 +308,16 @@ function onCardContextMenu(e: MouseEvent) {
 }
 
 let longPressTimer: ReturnType<typeof setTimeout> | null = null
+let longPressReady = false
 let ghostClickTimer: ReturnType<typeof setTimeout> | null = null
 let suppressGhostClick = false
 let pressStart = {x: 0, y: 0}
+let pressPointerId: number | null = null
+
+const TOUCH_LONG_PRESS_MS = 420
 
 function cancelLongPress() {
+    longPressReady = false
     if (longPressTimer) {
         clearTimeout(longPressTimer)
         longPressTimer = null
@@ -338,21 +347,35 @@ function onCardPointerDown(e: PointerEvent) {
 
     cancelLongPress()
     pressStart = {x: e.clientX, y: e.clientY}
+    pressPointerId = e.pointerId
     longPressTimer = setTimeout(() => {
         longPressTimer = null
-        if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return
-        suppressGhostClick = true
-        if (ghostClickTimer) clearTimeout(ghostClickTimer)
-        ghostClickTimer = setTimeout(() => {
-            suppressGhostClick = false
-            ghostClickTimer = null
-        }, 800)
-        openSelectorAt(pressStart.x, pressStart.y)
-    }, 420)
+        longPressReady = true
+    }, TOUCH_LONG_PRESS_MS)
+}
+
+function onCardPointerUp(e: PointerEvent) {
+    // Open on lift, never mid-hold. A full-viewport backdrop that appears while the finger
+    // is still down aborts the browser's own long-press: on iOS that is the loupe, the
+    // word selection, and the edit menu, so the picker used to make text unselectable.
+    // A hold the browser turned into a selection also keeps the picker closed.
+    const open = pressPointerId !== null && e.pointerId === pressPointerId && longPressReady && !hasActiveSelection()
+    cancelLongPress()
+    pressPointerId = null
+    if (!open) return
+
+    suppressGhostClick = true
+    if (ghostClickTimer) clearTimeout(ghostClickTimer)
+    ghostClickTimer = setTimeout(() => {
+        suppressGhostClick = false
+        ghostClickTimer = null
+    }, 800)
+    openSelectorAt(pressStart.x, pressStart.y)
 }
 
 function onCardPointerMove(e: PointerEvent) {
-    if (!longPressTimer) return
+    // Also covers a hold that already armed: a drag means the user is scrolling, not reacting.
+    if (!longPressTimer && !longPressReady) return
     if (Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 8) {
         cancelLongPress()
     }
