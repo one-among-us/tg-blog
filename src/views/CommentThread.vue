@@ -59,7 +59,7 @@
                                  'has-appendix': item.lastInGroup && !isStickerOnlyBubble(item),
                                  'is-sticker-only': isStickerOnlyBubble(item)
                              }"
-                             @dblclick="canCompose && startReply(item.comment)"
+                             @dblclick="onBubbleDblClick(item.comment)"
                              @click.capture="onBubbleClickCapture"
                              @contextmenu="onBubbleContextMenu(item.comment, $event)"
                              @pointerdown="onBubblePointerDown(item.comment, $event)">
@@ -564,6 +564,7 @@ import {solveAltchaChallenge} from '@/logic/altcha'
 import {sanitizeCommentHtml, sanitizeCommentSnippetHtml} from '@/logic/api'
 import {replaceTextEmojisWithApple, useAppleEmojiBaseUrl} from '@/logic/appleEmoji'
 import {clampFloatingPlacement, isEventInsideElement} from '@/logic/floatingPosition'
+import {clearIncidentalSelection, isDoubleTap, nowMs, TAP_SLOP_PX, TouchTap} from '@/logic/touch'
 import {
     commentMediaLabel,
     commentMediaThumbBadge,
@@ -1102,6 +1103,16 @@ function onBubbleContextMenu(comment: CommentDTO, e: MouseEvent) {
     openCommentReactionSelectorAt(comment, e.clientX, e.clientY)
 }
 
+// Desktop keeps double-click = reply. Touch double tap is the reaction gesture, and Chrome
+// also synthesizes dblclick for it, so the reply must not fire on top of the freshly opened
+// picker. The suppression is timestamped rather than sticky for that reason.
+function onBubbleDblClick(comment: CommentDTO) {
+    if (!canCompose.value) return
+    if (nowMs() < suppressBubbleDblclickUntil) return
+    startReply(comment)
+}
+
+
 const SWIPE_REPLY_THRESHOLD = 44
 const SWIPE_MAX_OFFSET = 68
 
@@ -1119,6 +1130,72 @@ const swipeState = ref<BubbleSwipeState | null>(null)
 
 let bubbleLongPressTimer: ReturnType<typeof setTimeout> | null = null
 let bubbleLongPressReady = false
+let bubblePressMoved = false
+let bubbleLastTap: TouchTap | null = null
+let bubbleLastTapId: number | null = null
+let suppressBubbleDblclickUntil = 0
+
+// Second tap on the same bubble opens the picker on that press, not on its lift: iOS treats a
+// touch double tap as a word-selection gesture, and that selection can swallow the pointerup.
+// Chrome also synthesizes dblclick for a touch double tap, which used to mean reply, so that
+// reply is suppressed for a moment rather than permanently: desktop double-click reply still
+// works, and touch reply keeps its swipe.
+function onSecondBubbleTap(comment: CommentDTO, candidate: TouchTap): boolean {
+    if (bubbleLastTapId !== comment.id || !isDoubleTap(bubbleLastTap, candidate)) return false
+    bubbleLastTap = null
+    bubbleLastTapId = null
+    suppressBubbleDblclickUntil = candidate.at + 600
+    clearIncidentalSelection()
+    armBubbleGhostClickGuard(800)
+    openCommentReactionSelectorAt(comment, candidate.x, candidate.y)
+    return true
+}
+
+interface BubblePressOutcome {
+    comment: CommentDTO
+    lifted: boolean
+    held: boolean
+    moved: boolean
+    swiped: boolean
+    armedForTap: boolean
+    x: number
+    y: number
+}
+
+// Single place deciding what a finished touch press means: a hold opens the picker, a
+// leftward swipe replies, and a clean lone tap is remembered as the first half of a double tap.
+function finishBubblePress(outcome: BubblePressOutcome) {
+    const {comment} = outcome
+    cancelBubbleLongPress()
+    cleanupTouchListeners()
+
+    if (outcome.held) {
+        bubbleLastTap = null
+        bubbleLastTapId = null
+        if (!hasActiveSelection()) {
+            armBubbleGhostClickGuard(800)
+            openCommentReactionSelectorAt(comment, bubblePressStart.x, bubblePressStart.y)
+        }
+        return
+    }
+    if (outcome.swiped) {
+        bubbleLastTap = null
+        bubbleLastTapId = null
+        armBubbleGhostClickGuard(350)
+        startReply(comment)
+        return
+    }
+    // A lone tap only counts when it did not drag, so a selection drag never arms a double tap.
+    // A selection created by the browser at lift (the hold-turned-selection case) is already
+    // excluded by `held`, and clearing it here would fight the browser's own gesture.
+    if (outcome.lifted && !outcome.moved && outcome.armedForTap) {
+        bubbleLastTap = {at: nowMs(), x: outcome.x, y: outcome.y}
+        bubbleLastTapId = comment.id
+        return
+    }
+    bubbleLastTap = null
+    bubbleLastTapId = null
+}
 let bubbleGhostClickTimer: ReturnType<typeof setTimeout> | null = null
 let bubbleSuppressGhostClick = false
 let bubblePressStart = {x: 0, y: 0}
@@ -1181,16 +1258,30 @@ function onBubbleClickCapture(e: MouseEvent) {
 }
 
 function onBubblePointerDown(comment: CommentDTO, e: PointerEvent) {
-    if (comment.deleted || e.pointerType !== 'touch') return
+    if (e.pointerType !== 'touch') {
+        suppressBubbleDblclickUntil = 0
+        return
+    }
+    if (comment.deleted) return
 
     cancelBubbleLongPress()
     cleanupTouchListeners()
     bubblePressStart = {x: e.clientX, y: e.clientY}
+    bubblePressMoved = false
 
-    if (!shouldIgnoreBubbleReactionTrigger(e.target)) {
+    // Taps on links, buttons, media and reaction chips are never part of a reaction gesture.
+    const armedForTap = !shouldIgnoreBubbleReactionTrigger(e.target)
+
+    if (armedForTap && onSecondBubbleTap(comment, {at: nowMs(), x: e.clientX, y: e.clientY})) {
+        cleanupTouchListeners()
+        return
+    }
+
+    if (armedForTap) {
         // Only arm the press here: opening a full-viewport backdrop while the finger is still
         // down aborts the browser's own long-press (the iOS loupe/selection/edit menu), which
-        // made comment text impossible to select. onBubblePointerUp opens on lift instead.
+        // made comment text impossible to select. The picker opens on lift, or on the second
+        // press of a double tap.
         bubbleLongPressTimer = setTimeout(() => {
             bubbleLongPressTimer = null
             bubbleLongPressReady = true
@@ -1214,12 +1305,13 @@ function onBubblePointerDown(comment: CommentDTO, e: PointerEvent) {
             const dx = ev.clientX - cur.startX
             const dy = ev.clientY - cur.startY
 
-            if (Math.hypot(dx, dy) > 8) {
+            if (Math.hypot(dx, dy) > TAP_SLOP_PX) {
+                bubblePressMoved = true
                 cancelBubbleLongPress()
             }
 
             if (cur.locked === null) {
-                if (Math.hypot(dx, dy) <= 8) return
+                if (Math.hypot(dx, dy) <= TAP_SLOP_PX) return
                 if (dx < 0 && Math.abs(dx) > Math.abs(dy)) {
                     cur.locked = 'h'
                     armBubbleGhostClickGuard(350)
@@ -1239,26 +1331,24 @@ function onBubblePointerDown(comment: CommentDTO, e: PointerEvent) {
         const onWindowEnd = (ev: PointerEvent) => {
             const cur = swipeState.value
             if (cur && ev.pointerId !== cur.pointerId) return
-            const openPicker = bubbleLongPressReady && ev.type === 'pointerup' && !hasActiveSelection()
-            cancelBubbleLongPress()
-            cleanupTouchListeners()
-            if (openPicker) {
-                armBubbleGhostClickGuard(800)
-                swipeState.value = null
-                openCommentReactionSelectorAt(comment, bubblePressStart.x, bubblePressStart.y)
-                return
-            }
-            if (
-                ev.type === 'pointerup'
-                && cur
+            const lifted = ev.type === 'pointerup'
+            const held = bubbleLongPressReady && lifted
+            const swiped = lifted
+                && !!cur
                 && cur.locked === 'h'
                 && -cur.offset >= SWIPE_REPLY_THRESHOLD
                 && !cur.comment.deleted
-            ) {
-                armBubbleGhostClickGuard(350)
-                startReply(cur.comment)
-            }
             swipeState.value = null
+            finishBubblePress({
+                comment,
+                lifted,
+                held,
+                moved: bubblePressMoved,
+                swiped,
+                armedForTap,
+                x: ev.clientX,
+                y: ev.clientY,
+            })
         }
 
         window.addEventListener('pointermove', onWindowMove, {passive: true})
@@ -1272,19 +1362,23 @@ function onBubblePointerDown(comment: CommentDTO, e: PointerEvent) {
     } else if (typeof window !== 'undefined') {
         const onMoveNoSwipe = (ev: PointerEvent) => {
             if (ev.pointerId !== e.pointerId) return
-            if (Math.hypot(ev.clientX - bubblePressStart.x, ev.clientY - bubblePressStart.y) > 8) {
+            if (Math.hypot(ev.clientX - bubblePressStart.x, ev.clientY - bubblePressStart.y) > TAP_SLOP_PX) {
+                bubblePressMoved = true
                 cancelBubbleLongPress()
             }
         }
         const onEndNoSwipe = (ev: PointerEvent) => {
             if (ev.pointerId !== e.pointerId) return
-            const openPicker = bubbleLongPressReady && ev.type === 'pointerup' && !hasActiveSelection()
-            cancelBubbleLongPress()
-            cleanupTouchListeners()
-            if (openPicker) {
-                armBubbleGhostClickGuard(800)
-                openCommentReactionSelectorAt(comment, bubblePressStart.x, bubblePressStart.y)
-            }
+            finishBubblePress({
+                comment,
+                lifted: ev.type === 'pointerup',
+                held: bubbleLongPressReady && ev.type === 'pointerup',
+                moved: bubblePressMoved,
+                swiped: false,
+                armedForTap,
+                x: ev.clientX,
+                y: ev.clientY,
+            })
         }
         window.addEventListener('pointermove', onMoveNoSwipe, {passive: true})
         window.addEventListener('pointerup', onEndNoSwipe)
@@ -1756,6 +1850,9 @@ onUnmounted(() => {
     cancelBubbleLongPress()
     cleanupTouchListeners()
     clearBubbleGhostClickGuard()
+    bubbleLastTap = null
+    bubbleLastTapId = null
+    suppressBubbleDblclickUntil = 0
     if (typeof document !== 'undefined') {
         document.removeEventListener('click', onDocumentClickForSettings)
         document.removeEventListener('keydown', onDocumentKeydownForSettings)

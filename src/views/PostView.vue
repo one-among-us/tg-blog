@@ -10,7 +10,7 @@
                  @pointerdown="onCardPointerDown"
                  @pointermove="onCardPointerMove"
                  @pointerup="onCardPointerUp"
-                 @pointercancel="cancelLongPress">
+                 @pointercancel="onCardPointerCancel">
                 <div class="head unselectable" v-if="p.forwarded_from">
                     <div class="forward">
                         {{msg.forwardedFrom}} <a :href="fwdUrl">{{fwdName}}</a>
@@ -159,6 +159,7 @@ import {
 } from "@/logic/reactions";
 import {resolveRelativeUrl} from "@/logic/url";
 import {initSpoilers} from "@/logic/spoilers";
+import {clearIncidentalSelection, isDoubleTap, nowMs, TAP_SLOP_PX, TouchTap} from "@/logic/touch";
 import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, onUpdated, ref, watch} from "vue";
 import hljs from "highlight.js";
 import "highlight.js/styles/github.css";
@@ -313,6 +314,9 @@ let ghostClickTimer: ReturnType<typeof setTimeout> | null = null
 let suppressGhostClick = false
 let pressStart = {x: 0, y: 0}
 let pressPointerId: number | null = null
+let pressMoved = false
+let pressConsumed = false
+let lastTap: TouchTap | null = null
 
 const TOUCH_LONG_PRESS_MS = 420
 
@@ -343,15 +347,43 @@ function onCardPointerDown(e: PointerEvent) {
     if (!props.interactive) return
     // Restrict long-press strictly to touch so desktop left-click-hold never hijacks text selection
     if (e.pointerType !== 'touch') return
-    if (shouldIgnoreReactionTrigger(e.target)) return
+    if (shouldIgnoreReactionTrigger(e.target)) {
+        // A press that starts on a link, button or media is no part of a reaction gesture, and
+        // must not bridge to the next tap as a stale first half of a double tap.
+        lastTap = null
+        pressPointerId = null
+        return
+    }
 
     cancelLongPress()
     pressStart = {x: e.clientX, y: e.clientY}
     pressPointerId = e.pointerId
+    pressMoved = false
+    pressConsumed = false
+    const candidate: TouchTap = {at: nowMs(), x: e.clientX, y: e.clientY}
+    if (isDoubleTap(lastTap, candidate)) {
+        // Open on the second press itself, not on its lift: on iOS a touch double tap is the
+        // word-selection gesture, and that selection then swallows the lift it commits on.
+        lastTap = null
+        pressConsumed = true
+        clearIncidentalSelection()
+        armGhostClickGuard()
+        openSelectorAt(candidate.x, candidate.y)
+        return
+    }
     longPressTimer = setTimeout(() => {
         longPressTimer = null
         longPressReady = true
     }, TOUCH_LONG_PRESS_MS)
+}
+
+function armGhostClickGuard() {
+    suppressGhostClick = true
+    if (ghostClickTimer) clearTimeout(ghostClickTimer)
+    ghostClickTimer = setTimeout(() => {
+        suppressGhostClick = false
+        ghostClickTimer = null
+    }, 800)
 }
 
 function onCardPointerUp(e: PointerEvent) {
@@ -359,26 +391,49 @@ function onCardPointerUp(e: PointerEvent) {
     // is still down aborts the browser's own long-press: on iOS that is the loupe, the
     // word selection, and the edit menu, so the picker used to make text unselectable.
     // A hold the browser turned into a selection also keeps the picker closed.
-    const open = pressPointerId !== null && e.pointerId === pressPointerId && longPressReady && !hasActiveSelection()
+    const samePointer = pressPointerId !== null && e.pointerId === pressPointerId
+    const held = samePointer && longPressReady
+    const consumed = samePointer && pressConsumed
+    const candidate: TouchTap = {at: nowMs(), x: e.clientX, y: e.clientY}
     cancelLongPress()
     pressPointerId = null
-    if (!open) return
-
-    suppressGhostClick = true
-    if (ghostClickTimer) clearTimeout(ghostClickTimer)
-    ghostClickTimer = setTimeout(() => {
-        suppressGhostClick = false
-        ghostClickTimer = null
-    }, 800)
-    openSelectorAt(pressStart.x, pressStart.y)
+    pressConsumed = false
+    // The second half of a double tap already opened the picker on its press.
+    if (consumed) return
+    if (held) {
+        // A hold the browser turned into a text selection keeps the picker closed: that gesture
+        // belongs to the browser. It never counts as the first tap of a double tap either.
+        lastTap = null
+        if (!hasActiveSelection()) {
+            armGhostClickGuard()
+            openSelectorAt(pressStart.x, pressStart.y)
+        }
+        return
+    }
+    // A lone tap only counts when it did not drag, so a selection drag never arms a double tap.
+    if (!samePointer || pressMoved) {
+        lastTap = null
+        return
+    }
+    lastTap = candidate
 }
 
 function onCardPointerMove(e: PointerEvent) {
+    if (pressPointerId === null || e.pointerId !== pressPointerId) return
     // Also covers a hold that already armed: a drag means the user is scrolling, not reacting.
-    if (!longPressTimer && !longPressReady) return
-    if (Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 8) {
+    if (Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > TAP_SLOP_PX) {
+        pressMoved = true
         cancelLongPress()
     }
+}
+
+function onCardPointerCancel(e: PointerEvent) {
+    cancelLongPress()
+    if (pressPointerId !== e.pointerId) return
+    // The browser took the gesture over (scroll, zoom): it is neither a hold nor a tap.
+    pressPointerId = null
+    pressConsumed = false
+    lastTap = null
 }
 
 const text = computed(() => p.value.text)
@@ -635,6 +690,9 @@ onUnmounted(() =>
     window.removeEventListener('resize', refreshSize)
     cancelLongPress()
     clearGhostClickGuard()
+    lastTap = null
+    pressPointerId = null
+    pressConsumed = false
     emojiDomManager.destroyAll()
 })
 
@@ -797,6 +855,8 @@ async function share()
     padding: 12px 20px 8px
     text-align: left
     overflow: hidden
+    // Keep scrolling and pinch zoom, drop the browser's double-tap zoom: double tap is ours
+    touch-action: manipulation
 
     > *
         margin-bottom: 10px

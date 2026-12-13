@@ -11,6 +11,7 @@ import {
   sanitizeAvatarUrl,
 } from '../src/logic/url'
 import {solveAltchaChallenge} from '../src/logic/altcha'
+import {DOUBLE_TAP_SLOP_PX, DOUBLE_TAP_WINDOW_MS, isDoubleTap} from '../src/logic/touch'
 import {calculateAlbumLayout} from '../src/logic/webz/calculateAlbumLayout'
 import {extractMediaTgMsgId, formatVideoDuration, partitionPostMedia} from '../src/logic/albumMedia'
 import {
@@ -2334,5 +2335,28 @@ describe('search.ts — id/author/date filters and text search', () => {
     expect(searchPosts([mkPost(7, '2026-12-01 01:00', '')], 'anything')).toEqual([])
     expect(searchPosts(posts, '')).toEqual(posts)
     expect(searchPosts(posts, '  ')).toEqual(posts)
+  })
+})
+
+describe('touch.ts — double tap recognition', () => {
+  const first = {at: 1000, x: 100, y: 100}
+
+  test('accepts a second tap inside the window and slop', () => {
+    expect(isDoubleTap(first, {at: 1000, x: 100, y: 100})).toBe(true)
+    expect(isDoubleTap(first, {at: 1000 + DOUBLE_TAP_WINDOW_MS, x: 100, y: 100})).toBe(true)
+    expect(isDoubleTap(first, {at: 1000 + DOUBLE_TAP_SLOP_PX, x: 100 + DOUBLE_TAP_SLOP_PX, y: 100})).toBe(true)
+  })
+
+  test('rejects two unrelated taps', () => {
+    expect(isDoubleTap(null, first)).toBe(false)
+    expect(isDoubleTap(first, {at: 1000 + DOUBLE_TAP_WINDOW_MS + 1, x: 100, y: 100})).toBe(false)
+    expect(isDoubleTap(first, {at: 1000 + 50, x: 100 + DOUBLE_TAP_SLOP_PX + 1, y: 100})).toBe(false)
+    // Out-of-order timestamps come from Date.now()/performance.now() mixing, never a double tap
+    expect(isDoubleTap(first, {at: 999, x: 100, y: 100})).toBe(false)
+  })
+
+  test('uses radial distance, so two diagonal offsets can still combine past the slop', () => {
+    const dx = DOUBLE_TAP_SLOP_PX * 0.8
+    expect(isDoubleTap(first, {at: 1100, x: 100 + dx, y: 100 + dx})).toBe(false)
   })
 })
